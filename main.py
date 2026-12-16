@@ -8,6 +8,9 @@ import threading
 mp_drawing = mp.solutions.drawing_utils
 mp_pose = mp.solutions.pose
 
+# reports a caught exception once per episode instead of once per frame,
+# reset whenever a frame comes through clean or with no person in frame
+error_reported = False
 
 # reading the live web cam feed
 cap = cv2.VideoCapture(0)
@@ -29,51 +32,63 @@ with mp_pose.Pose(min_detection_confidence=0.5, min_tracking_confidence= 0.5) as
         image = cv2.cvtColor(image, cv2.COLOR_RGB2BGR)
 
         # extracting the landmarks
-        try:
-            landmarks = results.pose_landmarks.landmark
-
-            left_shoulder = [landmarks[mp_pose.PoseLandmark.LEFT_SHOULDER.value].x,
-                            landmarks[mp_pose.PoseLandmark.LEFT_SHOULDER.value].y]
-            
-            right_shoulder = [landmarks[mp_pose.PoseLandmark.RIGHT_SHOULDER.value].x,
-                            landmarks[mp_pose.PoseLandmark.RIGHT_SHOULDER.value].y]
-
-            mid_point_of_shoulder = [ (left_shoulder[0] * 1000 + right_shoulder[0] * 1000)//2, 
-                                    (left_shoulder[1] * 1000 + right_shoulder[1] * 1000)//2 ]
-
-            #print(int(mid_point_of_shoulder[1]))
-
-            left_threshold = 450
-            right_threshold = 575
-            top_threshold = 420
-
-            # # if x coordinate passes left threshold move left
-            if int(mid_point_of_shoulder[0]) < int(left_threshold):
-                t1 = threading.Thread(target=move_left)
-                t1.start()
-                #print("left")
-
-            # # if x coordinate passes right threshold move right
-            if int(mid_point_of_shoulder[0]) > int(right_threshold):
-                # for i in range(400):
-                #     move_right() 
-                t2 = threading.Thread(target=move_right)
-                t2.start()               
-                
-
-            # # if y coordinate passes aboe the top threshold move up
-            if int(mid_point_of_shoulder[1]) < int(top_threshold):
-                jump()
-                #print("jump")
-
-            else:
-                do_nothing()
-
-        
-        
-        except Exception as e : 
-            print("enter exception", e)
+        # pose_landmarks is None whenever no person is in frame. That is the
+        # normal idle state, not an error: the old code dereferenced .landmark
+        # on None inside the try, so the except fired once per frame and the
+        # unthrottled print spun the loop at max speed (~90 identical lines/s)
+        if results.pose_landmarks is None:
+            error_reported = False
             do_nothing()
+        else:
+            try:
+                landmarks = results.pose_landmarks.landmark
+
+                left_shoulder = [landmarks[mp_pose.PoseLandmark.LEFT_SHOULDER.value].x,
+                                landmarks[mp_pose.PoseLandmark.LEFT_SHOULDER.value].y]
+                
+                right_shoulder = [landmarks[mp_pose.PoseLandmark.RIGHT_SHOULDER.value].x,
+                                landmarks[mp_pose.PoseLandmark.RIGHT_SHOULDER.value].y]
+
+                mid_point_of_shoulder = [ (left_shoulder[0] * 1000 + right_shoulder[0] * 1000)//2, 
+                                        (left_shoulder[1] * 1000 + right_shoulder[1] * 1000)//2 ]
+
+                #print(int(mid_point_of_shoulder[1]))
+
+                left_threshold = 450
+                right_threshold = 575
+                top_threshold = 420
+
+                # # if x coordinate passes left threshold move left
+                if int(mid_point_of_shoulder[0]) < int(left_threshold):
+                    t1 = threading.Thread(target=move_left)
+                    t1.start()
+                    #print("left")
+
+                # # if x coordinate passes right threshold move right
+                if int(mid_point_of_shoulder[0]) > int(right_threshold):
+                    # for i in range(400):
+                    #     move_right() 
+                    t2 = threading.Thread(target=move_right)
+                    t2.start()               
+                    
+
+                # # if y coordinate passes aboe the top threshold move up
+                if int(mid_point_of_shoulder[1]) < int(top_threshold):
+                    jump()
+                    #print("jump")
+
+                else:
+                    do_nothing()
+
+                error_reported = False
+
+            
+                
+            except Exception as e : 
+                if not error_reported:
+                    print("enter exception", e)
+                    error_reported = True
+                do_nothing()
 
         # rendering the detections
         # to show the actual lines on the body
